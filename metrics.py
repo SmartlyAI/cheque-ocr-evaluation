@@ -91,6 +91,10 @@ def report(directory, pipeline, records):
         "temps_moyen_evaluation_s": round(mean(evaluation_times), 4) if evaluation_times else None,
         "erreurs_techniques": errors, "par_champ": by_field, "par_image": images,
     }
+    cmc7 = [{"image": row["image"], "verdict": row["verdict_cmc7"]}
+            for row in records if "verdict_cmc7" in row]
+    if cmc7:
+        global_report["cmc7"] = {**summarize(cmc7), "par_image": cmc7}
     (directory / "rapport_global.json").write_text(
         json.dumps(global_report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
@@ -107,6 +111,12 @@ def report(directory, pipeline, records):
           f"Temps moyen d’extraction (s) · {md_cell(global_report['temps_moyen_extraction_s'])}",
           f"Temps moyen d’évaluation (s) · {md_cell(global_report['temps_moyen_evaluation_s'])}", "",
           "## Résultats par champ", "", *md_table(("champ", *metric_keys), summary_labels, by_field)]
+    if cmc7:
+        cmc7_summary = global_report["cmc7"]
+        md += ["", "## CMC7 · Score séparé", "",
+               f"Conformité (%) : {md_cell(cmc7_summary['conformite_pct'])} "
+               f"({cmc7_summary['exact']}/{cmc7_summary['evaluables']} lignes évaluables).", "",
+               *md_table(("image", "verdict"), ("Image", "Verdict"), cmc7)]
     if errors:
         md += ["", "## Erreurs techniques", "", *md_table(
             ("image", "etape", "message"), ("Image", "Étape", "Message"), errors)]

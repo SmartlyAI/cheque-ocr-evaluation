@@ -18,6 +18,9 @@ from metrics import FIELDS, VERDICTS, report
 ROOT = Path(__file__).resolve().parent
 DEFAULT_MODEL = "Smartly-bedrock-global.openai.gpt-6.1-sol"
 STATUS_FIELDS = {"signature", "mention_cheque"}
+CMC7_SEQUENCE = re.compile(r"(?:[0-9]|S[1-5])(?:\s+(?:[0-9]|S[1-5]))*", re.ASCII | re.IGNORECASE)
+CMC7_DIGITS = re.compile(r"[0-9]+")
+CMC7_DIGIT_INPUT = re.compile(r"(?:[0-9]+|S[1-5])(?: (?:[0-9]+|S[1-5]))*")
 ABSENCE_MESSAGES = {
     "Signature absente.": "signature",
     "Mention « Chèque » absente.": "mention_cheque",
@@ -78,12 +81,15 @@ def load_dataset(root):
         if (not isinstance(name, str) or not name or name in {".", ".."}
                 or "/" in name or "\\" in name or name in dataset):
             raise ValueError("Nom d’image invalide ou annotation en double.")
-        if not isinstance(truth, dict) or set(truth) != set(FIELDS) or any(
+        if not isinstance(truth, dict) or set(truth) - {"cmc7"} != set(FIELDS) or any(
             value is not None and not isinstance(value, str) for value in truth.values()
         ):
             raise ValueError(f"Annotation invalide pour {name} : 11 champs texte ou null requis.")
         if any(truth[field] not in {None, "present", "absent"} for field in STATUS_FIELDS):
             raise ValueError(f"Statut de signature ou de mention invalide pour {name}.")
+        cmc7 = truth.get("cmc7")
+        if cmc7 is not None and not (CMC7_DIGITS.fullmatch(cmc7) or CMC7_SEQUENCE.fullmatch(cmc7)):
+            raise ValueError(f"Annotation CMC7 invalide pour {name}.")
         dataset[name] = truth
     images = {path.name for path in (directory / "images").iterdir() if path.is_file()}
     if images != set(dataset):
@@ -139,6 +145,13 @@ def harmonize(prediction):
             field = ABSENCE_MESSAGES.get(anomaly["message"])
             if field and "absent" not in values[field]:
                 values[field].append("absent")
+    for field in STATUS_FIELDS:
+        if field in result:
+            status = result[field]
+            if status is not None and status not in ("present", "absent"):
+                raise APIError(f"Extraction : statut inattendu pour {field}.")
+            # An explicit null takes priority over legacy pairs and anomalies.
+            values[field] = [status]
     return {
         field: found if len(found) > 1 else next(iter(found), None)
         for field, found in values.items()
@@ -173,6 +186,27 @@ def validate_verdicts(payload, truth, prediction):
             "champ", "valeur_reelle", "valeur_predite", "verdict", "observation"
         )}
     return [validated[field] for field in FIELDS]
+
+
+def compare_cmc7(expected, pairs):
+    if expected is None:
+        return "non_evaluable"
+    values = {
+        " ".join(str(pair["value"]).upper().split())
+        for pair in pairs
+        if normalized(pair["key"]) == "cmc7" and pair.get("value") is not None
+        and str(pair["value"]).strip()
+    }
+    if not values:
+        return "non_extrait"
+    if CMC7_DIGITS.fullmatch(expected):
+        digits = {
+            "".join(token for token in value.split() if CMC7_DIGITS.fullmatch(token))
+            if CMC7_DIGIT_INPUT.fullmatch(value) else None
+            for value in values
+        }
+        return "exact" if digits == {expected} else "erreur"
+    return "exact" if values == {" ".join(expected.upper().split())} else "erreur"
 
 
 def read_cache(path):
@@ -217,7 +251,10 @@ def evaluate_one(args, name, truth, prompt, extraction_url, evaluator_url, key, 
         raw, record["extraction_s"] = get_prediction(image, prediction_path, extraction_url, args)
         record["extraction_ok"] = True
         stage = "normalisation"
-        prediction = harmonize(json.loads(raw))
+        payload = json.loads(raw)
+        prediction = harmonize(payload)
+        if "cmc7" in truth:
+            record["verdict_cmc7"] = compare_cmc7(truth["cmc7"], payload["result"]["pairs"])
         fingerprint = digest(json_bytes([digest(raw), truth, prompt, evaluator_url, model]))
         if args.resume:
             previous = read_cache(evaluation_path)
@@ -225,7 +262,7 @@ def evaluate_one(args, name, truth, prompt, extraction_url, evaluator_url, key, 
                 return previous
         stage = "évaluation LiteLLM"
         payload, model_raw, record["evaluation_s"] = evaluate_json(
-            evaluator_url, key, model, prompt, truth, prediction,
+            evaluator_url, key, model, prompt, {field: truth[field] for field in FIELDS}, prediction,
         )
         record["reponse_brute_evaluateur"] = model_raw
         record["evaluations"] = validate_verdicts(payload, truth, prediction)
@@ -246,7 +283,11 @@ def evaluate_one(args, name, truth, prompt, extraction_url, evaluator_url, key, 
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="La CMC7 est comparée localement et notée séparément. Pour une annotation "
+        "en chiffres seuls, les séparateurs CMC7 sont ignorés, pas les zéros de tête.",
+    )
     selection = parser.add_mutually_exclusive_group(required=True)
     selection.add_argument("--image", metavar="NOM")
     selection.add_argument("--limit", type=int, metavar="N")

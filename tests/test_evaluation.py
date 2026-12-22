@@ -63,10 +63,49 @@ class EvaluationTests(unittest.TestCase):
         self.assertIsNone(normalized["mention_cheque"])
         self.assertNotIn("CMC7", message["content"])
 
+    def test_explicit_statuses_take_priority_over_legacy_data(self):
+        result = self.prediction["result"]
+        result["pairs"].append({"key": "mention_cheque", "value": "present"})
+        for field in ("signature", "mention_cheque"):
+            for status in ("present", "absent", None):
+                with self.subTest(field=field, status=status):
+                    normalized = evaluate.harmonize({
+                        "result": {**result, field: status},
+                    })
+                    self.assertIn(field, normalized)
+                    self.assertEqual(normalized[field], status)
+        normalized = evaluate.harmonize(self.prediction)
+        self.assertEqual(normalized["signature"], "absent")
+        self.assertEqual(normalized["mention_cheque"], "present")
+
     def test_timeout_is_technical(self):
         with patch("requests.post", side_effect=requests.Timeout):
             with self.assertRaisesRegex(APIError, "délai dépassé"):
                 extract("http://localhost/extract1", self.image)
+
+    def test_cmc7_requires_all_digits_and_symbols(self):
+        for expected, values, verdict in (
+            ("0 S2 1", ["0  s2  1"], "exact"),
+            ("0 S2 1", ["S2 1"], "erreur"),
+            ("0 S2 1", ["0 S1 1"], "erreur"),
+            ("0 S2 1", ["0 S2 1", "0 S1 1"], "erreur"),
+            ("0 S2 1", [], "non_extrait"),
+            (None, ["0 S2 1"], "non_evaluable"),
+        ):
+            with self.subTest(expected=expected, values=values):
+                pairs = [{"key": "CMC7", "value": value} for value in values]
+                self.assertEqual(evaluate.compare_cmc7(expected, pairs), verdict)
+
+    def test_numeric_cmc7_ignores_only_separators(self):
+        for value, verdict in (
+            ("0 0 S2 1 S5", "exact"),
+            ("001", "exact"),
+            ("0 S2 1 S5", "erreur"),
+            ("0 0 2 S5", "erreur"),
+            ("00 X 1", "erreur"),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(evaluate.compare_cmc7("001", [{"key": "CMC7", "value": value}]), verdict)
 
     def test_dataset_resume_and_reports(self):
         self.assertEqual(evaluate.load_dataset(self.root), {self.image.name: self.truth})
@@ -76,10 +115,11 @@ class EvaluationTests(unittest.TestCase):
             "champ": field, "valeur_reelle": self.truth[field], "valeur_predite": prediction[field],
             "verdict": verdicts.get(field, "non_evaluable"), "observation": "Vérification simulée",
         } for field in FIELDS]
+        self.prediction["result"]["pairs"][-1]["value"] = "0 S2 1"
         raw_pred = evaluate.json_bytes(self.prediction)
         raw_model = evaluate.json_bytes({"evaluations": rows}).decode()
         args = argparse.Namespace(pipeline="simule", resume=False, evaluation_only=False)
-        inputs = (args, self.image.name, self.truth, "Prompt", "http://localhost/extract1",
+        inputs = (args, self.image.name, {**self.truth, "cmc7": "0 S2 1"}, "Prompt", "http://localhost/extract1",
                   "https://localhost", "dummy", evaluate.DEFAULT_MODEL)
         with (patch.object(evaluate, "ROOT", self.root),
               patch.object(evaluate, "extract", return_value=(raw_pred, 1.1)) as extractor,
@@ -92,6 +132,7 @@ class EvaluationTests(unittest.TestCase):
             self.assertEqual(evaluate.evaluate_one(*inputs), record)
             self.assertEqual(extractor.call_count, 1)
             self.assertEqual(judge.call_count, 2)
+            self.assertEqual(judge.call_args.args[4], self.truth)
         self.assertEqual((self.root / "results/predictions/simule/1.webp.json").read_bytes(), raw_pred)
         output = self.root / "reports/simule"
         summary = report(output, args.pipeline, [record, {
@@ -99,6 +140,7 @@ class EvaluationTests(unittest.TestCase):
             "message": "HTTP 500",
         }])
         self.assertEqual(summary["conformite_pct"], 33.33)
+        self.assertEqual(summary["cmc7"]["conformite_pct"], 100.0)
         self.assertEqual(summary["evaluables"], 3)
         self.assertEqual(summary["non_evaluable"], 8)
         self.assertEqual(len(summary["erreurs_techniques"]), 1)

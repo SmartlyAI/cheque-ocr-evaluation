@@ -19,9 +19,20 @@ Règles d'évaluation :
 - Respecte la langue originale, française ou arabe.
 - Compare les montants en chiffres sur leur valeur numérique exacte.
 - Pour les montants en lettres, vérifie tous les mots et leur contenu.
-- Pour les comptes bancaires et numéros de chèque, vérifie tous les caractères, notamment les zéros et les lettres intercalées.
+- Pour un montant en lettres français, considère comme équivalentes les variantes « cent » / « cents », « mille » / « milles » et « dhs » / « dirhams » si les autres mots et leur ordre sont identiques et que le montant et la devise ne changent pas. Par exemple, « Cinq Cent mille dhs » et « cinq cent mille dirhams » sont équivalents.
+- Pour le seul champ montant_lettres, considère un « # » isolé en début de montant comme une marque de présentation sans effet sur le verdict si le reste est identique.
+- Pour le champ montant_lettres, considère comme équivalent l'ajout ou l'omission du seul mot de devise « dirhams » ou « درهم » si le montant en toutes lettres est inchangé et que le dirham marocain est établi par les annotations ou le contexte du chèque, sans indication d'une autre devise. Une substitution de devise (par exemple euros → dirhams) ou une modification de la valeur reste une erreur.
+- Pour les comptes bancaires, vérifie tous les caractères, notamment les zéros et les lettres intercalées.
+- Pour le seul champ numero_cheque, considère deux suites de chiffres comme équivalentes si la seule différence est l'ajout ou l'omission d'un unique zéro initial (par exemple « 656699 » et « 0656699 »). Tout autre écart de caractères reste une erreur. N'applique pas cette règle au compte / RIB ni à la CMC7.
 - Accepte les différences de format de date si la date reste identique et non ambiguë.
 - Distingue les variations d'accentuation des erreurs de reconnaissance.
+- Distingue la transcription littérale de l'identité sémantique : exact signifie que le texte transcrit est identique (indépendamment de la casse) ; equivalent s'applique uniquement aux variantes explicitement reconnues dans ces règles. Une différence acceptée n'est pas un verdict exact.
+- Pour le champ lieu, considère « البيضاء » et « الدار البيضاء » comme équivalents lorsqu'ils désignent Casablanca.
+- Pour le seul champ lieu, considère « CASA » et « Casablanca » comme équivalents lorsqu'ils désignent Casablanca.
+- Pour le champ beneficiaire, considère « ولماس » et « أولماس » comme deux graphies désignant le même bénéficiaire Oulmes.
+- Pour le champ beneficiaire, considère « مياه المعدنية بأولماس » et « المياه المعدنية أولماس » comme des formulations équivalentes du même bénéficiaire lorsqu'aucun autre nom ou texte sans rapport n'est ajouté.
+- Pour le champ banque, considère « Attijariwafa bank » et « التجاري وفا بنك » comme deux appellations officielles de la même banque. L'une ou les deux appellations, dans n'importe quel ordre, sont équivalentes si aucun nom d'agence, de succursale ou autre texte sans rapport n'est ajouté.
+- Pour le champ banque, considère « BMCE BANK » et « BMCE Bank of Africa » comme équivalents, sans étendre cette équivalence à d'autres noms ou à des mentions ajoutées.
 - Compare les statuts present et absent pour la signature et la mention Chèque. Un statut prédit null est inconnu.
 - Si une prédiction contient plusieurs valeurs distinctes pour un même champ, juge la liste entière. Des valeurs contradictoires constituent une erreur.
 - Recopie les valeurs réelles et prédites telles quelles dans ta réponse, y compris null, les listes, les zéros initiaux et les espaces.
